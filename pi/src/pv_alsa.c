@@ -12,8 +12,13 @@
  *     -s ST    semitons iniciais (padrão -5)
  *     -N N     quadro/FFT (padrão 1024)   -H Ha  hop de análise (padrão 256)
  *     -g G     ganho de saída (padrão 1.0)
+ *     -o LISTA saídas que recebem o som, contando do 1 (padrão 1,2;
+ *              ex.: -o 1,2,3 manda também para a Output 3 da Scarlett)
  *     --bypass     só copia entrada -> saída (passthrough)
  *     --latencia   mede a latência com um cabo de loopback (ver README)
+ *     --grava SEG  grava SEG segundos da entrada e da saída do phase vocoder
+ *                  em grav_entrada.wav e grav_saida.wav (para comparar com o
+ *                  processamento offline; mantenha os semitons fixos)
  *
  * Durante a execução, digite no terminal e tecle Enter:
  *     número (ex.: -7)  troca os semitons     + / -  sobe / desce 1
@@ -21,6 +26,7 @@
  */
 #define _GNU_SOURCE
 #include "pv.h"
+#include "wav.h"
 
 #include <alsa/asoundlib.h>
 #include <math.h>
@@ -41,6 +47,8 @@ static int B = 64, NP = 2, canalIn = 0, semitons = -5, N = 1024, Ha = 256;
 static float ganho = 1.0f;
 static int bypass = 0, latencia = 0;
 static int linkado = 0;
+static int gravaSeg = 0;
+static unsigned saidas = 0x3;          /* bit c = canal de saída c (0 = Output 1) */
 
 /* ---------- estado compartilhado com a thread de controle ---------- */
 static atomic_int rodando = 1;
@@ -120,7 +128,7 @@ static void de_float(lado_t *l, const float *y)
         float v = y[i] * ganho;
         if (v > 1.0f) v = 1.0f; else if (v < -1.0f) v = -1.0f;
         for (unsigned c = 0; c < l->canais; c++) {
-            float vc = c < 2 ? v : 0.0f;          /* Outputs 1 e 2 */
+            float vc = (saidas >> c & 1u) ? v : 0.0f;
             if (l->fmt == SND_PCM_FORMAT_S32_LE)
                 ((int32_t *)l->buf)[i * l->canais + c] = (int32_t)lrintf(vc * 2147483520.0f);
             else
@@ -192,6 +200,7 @@ int main(int argc, char **argv)
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(a, "--bypass")) bypass = 1;
         else if (!strcmp(a, "--latencia")) latencia = 1;
+        else if (v && !strcmp(a, "--grava")) gravaSeg = atoi(argv[++i]);
         else if (v && !strcmp(a, "-d")) dev = argv[++i];
         else if (v && !strcmp(a, "-r")) fs = (unsigned)atoi(argv[++i]);
         else if (v && !strcmp(a, "-p")) B = atoi(argv[++i]);
@@ -201,6 +210,14 @@ int main(int argc, char **argv)
         else if (v && !strcmp(a, "-N")) N = atoi(argv[++i]);
         else if (v && !strcmp(a, "-H")) Ha = atoi(argv[++i]);
         else if (v && !strcmp(a, "-g")) ganho = (float)atof(argv[++i]);
+        else if (v && !strcmp(a, "-o")) {
+            saidas = 0;
+            for (char *t = strtok(argv[++i], ","); t; t = strtok(NULL, ",")) {
+                int o = atoi(t);
+                if (o < 1 || o > 32) { fprintf(stderr, "saída inválida em -o: %s\n", t); return 1; }
+                saidas |= 1u << (o - 1);
+            }
+        }
         else { fprintf(stderr, "opção desconhecida: %s (veja o cabeçalho de pv_alsa.c)\n", a); return 1; }
     }
     if (latencia) semitons = 0;      /* clique reconhecível na saída */
@@ -214,12 +231,24 @@ int main(int argc, char **argv)
     abre(&cap, SND_PCM_STREAM_CAPTURE);
     abre(&rep, SND_PCM_STREAM_PLAYBACK);
     if ((unsigned)canalIn >= cap.canais) { fprintf(stderr, "canal %d não existe\n", canalIn); return 1; }
+    if (saidas >> rep.canais) { fprintf(stderr, "a interface só tem %u saídas (-o)\n", rep.canais); return 1; }
+    fprintf(stderr, "som nas saídas:");
+    for (unsigned c = 0; c < rep.canais; c++) if (saidas >> c & 1u) fprintf(stderr, " %u", c + 1);
+    fprintf(stderr, "\n");
     /* Liga as duas pontas no mesmo relógio de partida (a Scarlett aceita;
      * se o dispositivo não aceitar, parte as duas em seguida). */
     linkado = snd_pcm_link(cap.pcm, rep.pcm) == 0;
     if (!linkado) fprintf(stderr, "aviso: snd_pcm_link indisponível, partindo as pontas separadamente\n");
 
     float *x = calloc(B, sizeof(float)), *y = calloc(B, sizeof(float));
+    long nRec = 0, posRec = 0;           /* gravação opcional (--grava) */
+    float *recX = NULL, *recY = NULL;
+    if (gravaSeg > 0 && !latencia && !bypass) {
+        nRec = (long)gravaSeg * (long)fs;
+        recX = calloc(nRec, sizeof(float));
+        recY = calloc(nRec, sizeof(float));
+        if (!recX || !recY) { fprintf(stderr, "sem memória para --grava %d\n", gravaSeg); return 1; }
+    }
 
     signal(SIGINT, sai);
     signal(SIGTERM, sai);
@@ -293,6 +322,12 @@ int main(int argc, char **argv)
 
         if (bypass) memcpy(y, x, B * sizeof(float));
         else pv_processa_bloco(pv, x, y);
+        if (recX && posRec + B <= nRec) {
+            memcpy(recX + posRec, x, B * sizeof(float));
+            memcpy(recY + posRec, y, B * sizeof(float));
+            posRec += B;
+            if (posRec + B > nRec) atomic_store(&rodando, 0);   /* gravou tudo */
+        }
         de_float(&rep, y);
 
         long long dt = ns() - t0;
@@ -324,6 +359,14 @@ int main(int argc, char **argv)
         }
     }
 
+    if (recX) {
+        if (wav_grava("grav_entrada.wav", recX, (int)posRec, (int)fs) ||
+            wav_grava("grav_saida.wav", recY, (int)posRec, (int)fs))
+            fprintf(stderr, "não consegui gravar grav_*.wav\n");
+        else
+            fprintf(stderr, "Gravados grav_entrada.wav e grav_saida.wav (%ld amostras, %+d semitons)\n",
+                    posRec, pv_semitons(pv));
+    }
     snd_pcm_drop(rep.pcm);
     snd_pcm_close(rep.pcm);
     snd_pcm_close(cap.pcm);
