@@ -65,7 +65,10 @@ A diferença vem do C usar float na FFT (o MATLAB usa double) e não é audível
 ./pv_alsa -s -5                    # pitch shifter, guitarra no Input 1 (INST ligado)
 ./pv_alsa -s -5 -N 512 -H 128      # quadro menor: menos latência
 ./pv_alsa -p 128 -n 3              # se houver xruns com 64
+./pv_alsa -s -5 -o 1,2,3           # som também na Output 3 (ex.: para um amplificador)
 ```
+
+A saída da Scarlett é de nível de linha, bem mais forte que uma guitarra. Para ligar num amplificador de guitarra, comece com o volume do amp baixo e reduza o ganho com `-g` (ex.: `-g 0.3`), ou use a entrada de retorno de efeitos (FX return) do amp, se ele tiver.
 
 Na primeira execução o programa planeja a FFT, o que leva cerca de 40 s no Pi 2 (aparece uma mensagem). O plano fica salvo em `~/.pv_wisdom` (ou no arquivo da variável `PV_WISDOM`) e as execuções seguintes partem na hora.
 

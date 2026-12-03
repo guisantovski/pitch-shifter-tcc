@@ -12,6 +12,8 @@
  *     -s ST    semitons iniciais (padrão -5)
  *     -N N     quadro/FFT (padrão 1024)   -H Ha  hop de análise (padrão 256)
  *     -g G     ganho de saída (padrão 1.0)
+ *     -o LISTA saídas que recebem o som, contando do 1 (padrão 1,2;
+ *              ex.: -o 1,2,3 manda também para a Output 3 da Scarlett)
  *     --bypass     só copia entrada -> saída (passthrough)
  *     --latencia   mede a latência com um cabo de loopback (ver README)
  *     --grava SEG  grava SEG segundos da entrada e da saída do phase vocoder
@@ -46,6 +48,7 @@ static float ganho = 1.0f;
 static int bypass = 0, latencia = 0;
 static int linkado = 0;
 static int gravaSeg = 0;
+static unsigned saidas = 0x3;          /* bit c = canal de saída c (0 = Output 1) */
 
 /* ---------- estado compartilhado com a thread de controle ---------- */
 static atomic_int rodando = 1;
@@ -125,7 +128,7 @@ static void de_float(lado_t *l, const float *y)
         float v = y[i] * ganho;
         if (v > 1.0f) v = 1.0f; else if (v < -1.0f) v = -1.0f;
         for (unsigned c = 0; c < l->canais; c++) {
-            float vc = c < 2 ? v : 0.0f;          /* Outputs 1 e 2 */
+            float vc = (saidas >> c & 1u) ? v : 0.0f;
             if (l->fmt == SND_PCM_FORMAT_S32_LE)
                 ((int32_t *)l->buf)[i * l->canais + c] = (int32_t)lrintf(vc * 2147483520.0f);
             else
@@ -207,6 +210,14 @@ int main(int argc, char **argv)
         else if (v && !strcmp(a, "-N")) N = atoi(argv[++i]);
         else if (v && !strcmp(a, "-H")) Ha = atoi(argv[++i]);
         else if (v && !strcmp(a, "-g")) ganho = (float)atof(argv[++i]);
+        else if (v && !strcmp(a, "-o")) {
+            saidas = 0;
+            for (char *t = strtok(argv[++i], ","); t; t = strtok(NULL, ",")) {
+                int o = atoi(t);
+                if (o < 1 || o > 32) { fprintf(stderr, "saída inválida em -o: %s\n", t); return 1; }
+                saidas |= 1u << (o - 1);
+            }
+        }
         else { fprintf(stderr, "opção desconhecida: %s (veja o cabeçalho de pv_alsa.c)\n", a); return 1; }
     }
     if (latencia) semitons = 0;      /* clique reconhecível na saída */
@@ -220,6 +231,10 @@ int main(int argc, char **argv)
     abre(&cap, SND_PCM_STREAM_CAPTURE);
     abre(&rep, SND_PCM_STREAM_PLAYBACK);
     if ((unsigned)canalIn >= cap.canais) { fprintf(stderr, "canal %d não existe\n", canalIn); return 1; }
+    if (saidas >> rep.canais) { fprintf(stderr, "a interface só tem %u saídas (-o)\n", rep.canais); return 1; }
+    fprintf(stderr, "som nas saídas:");
+    for (unsigned c = 0; c < rep.canais; c++) if (saidas >> c & 1u) fprintf(stderr, " %u", c + 1);
+    fprintf(stderr, "\n");
     /* Liga as duas pontas no mesmo relógio de partida (a Scarlett aceita;
      * se o dispositivo não aceitar, parte as duas em seguida). */
     linkado = snd_pcm_link(cap.pcm, rep.pcm) == 0;
