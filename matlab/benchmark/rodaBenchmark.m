@@ -194,7 +194,7 @@ fprintf(fid, ['sinal,tipo,semitons,algoritmo,erro_mediano_cents,erro_abs_p95_cen
 cab = sprintf('%-22s %-5s %4s %-16s %6s %6s %5s %6s %5s %5s %6s %6s %6s %6s %6s %5s\n', 'sinal', 'tipo', 'st', 'algoritmo', ...
               'erro', 'p95', 'GPE', 'transp', 'sim', 'color', 'timbre', 'dTNR', 'dFlut', 'dAtaq', 'ganho', 'ViSQ');
 fprintf('%s', cab);
-hist = struct('rotulo', {}, 'err', {});
+hist = struct('rotulo', {}, 'alg', {}, 'err', {});
 avisouVisqol = false;
 for c = 1:numel(lista)
     if ~exist(lista(c).arqSeco, 'file'), continue; end
@@ -268,8 +268,8 @@ for c = 1:numel(lista)
                 m.dentro5, m.dentro10, m.gpe, m.erroTranspCents, m.simEspectral, m.coloracaoDb, tim, ...
                 m.dTonalRuidoDb, m.dFlutuacaoDb, m.dAtaqueMs, m.ganhoDb, m.atrasoMs, vq);
         if strcmp(lista(c).tipo, 'mono') || strcmp(lista(c).tipo, '-')
-            hist(end+1) = struct('rotulo', sprintf('%s %+d %s', lista(c).seco, s, saidas(q).nome), ...
-                                 'err', m.errosCents); %#ok<SAGROW>
+            hist(end+1) = struct('rotulo', sprintf('%s %+d', lista(c).seco, s), ...
+                                 'alg', saidas(q).nome, 'err', m.errosCents); %#ok<SAGROW>
         end
     end
     if ~isempty(ref)
@@ -292,15 +292,41 @@ if ~exist('OCTAVE_VERSION', 'builtin')
         title(strrep(fontes(a).nome, '_', ' '));
         exportgraphics(f, fullfile(pastaRes, ['grade_' fontes(a).nome '_' carimbo '.png']));
     end
-    if ~isempty(hist)
-        f = figure('Name', 'Erros de afinação');
-        hold on;
-        for h = 1:numel(hist)
-            e = hist(h).err; e = e(abs(e) <= 50);
-            if numel(e) > 10, histogram(e, -50:1:50, 'DisplayStyle', 'stairs', 'Normalization', 'probability'); end
+    % Distribuição do erro de afinação: uma figura por algoritmo (com
+    % todos juntos as curvas ficavam sobrepostas e impossíveis de separar)
+    estilos = {'-', '--', ':', '-.'};
+    algsHist = unique({hist.alg}, 'stable');
+    % Mesmos eixos em todas as figuras, para comparar os algoritmos
+    lim = 10;
+    for h = 1:numel(hist)
+        e = sort(abs(hist(h).err(abs(hist(h).err) <= 50)));
+        if numel(e) > 10, lim = max(lim, 10*ceil(e(ceil(0.99*numel(e))) / 10)); end
+    end
+    eixos = gobjects(0); figs = gobjects(0);
+    for a = 1:numel(algsHist)
+        sel = hist(strcmp({hist.alg}, algsHist{a}));
+        f = figure('Name', ['Erros de afinação - ' algsHist{a}]);
+        hold on; box on; grid on;
+        cores = lines(numel(sel));
+        rot = {};
+        for h = 1:numel(sel)
+            e = sel(h).err; e = e(abs(e) <= 50);
+            if numel(e) <= 10, continue; end
+            histogram(e, -50:1:50, 'DisplayStyle', 'stairs', 'Normalization', 'probability', ...
+                      'EdgeColor', cores(h, :), 'LineStyle', estilos{mod(h-1, numel(estilos)) + 1}, ...
+                      'LineWidth', 1.5);
+            rot{end+1} = strrep(sel(h).rotulo, '_', ' '); %#ok<SAGROW>
         end
-        legend(strrep({hist.rotulo}, '_', ' '), 'Location', 'eastoutside');
+        xlim([-lim lim]);
+        xline(0, 'k-', 'HandleVisibility', 'off');
+        if ~isempty(rot), legend(rot, 'Location', 'northeast'); end
         xlabel('erro de afinação (cents)'); ylabel('fração dos quadros');
-        exportgraphics(f, fullfile(pastaRes, ['histograma_' carimbo '.png']));
+        title(['Distribuição do erro de afinação: ' strrep(algsHist{a}, '_', ' ')]);
+        eixos(end+1) = gca; figs(end+1) = f; %#ok<SAGROW>
+    end
+    yMax = max(arrayfun(@(ax) max(ylim(ax)), eixos));
+    for a = 1:numel(eixos)
+        ylim(eixos(a), [0 yMax]);
+        exportgraphics(figs(a), fullfile(pastaRes, ['histograma_' algsHist{a} '_' carimbo '.png']));
     end
 end
