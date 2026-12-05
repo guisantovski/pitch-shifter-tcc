@@ -27,7 +27,7 @@ aqui = fileparts(mfilename('fullpath'));
 addpath(fullfile(aqui, '..'));
 
 %% Parâmetros
-nome      = 'notas_isoladas';  % sem espaços; vira o prefixo dos arquivos
+nome      = 'acordes_poli';  % sem espaços; vira o prefixo dos arquivos
 semitons  = -5;
 duracao   = 30;      % segundos
 fs        = 44100;
