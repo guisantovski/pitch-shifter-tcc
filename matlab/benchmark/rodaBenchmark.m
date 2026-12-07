@@ -175,12 +175,16 @@ if exist(pastaGrav, 'dir')
     d = dir(fullfile(pastaGrav, '*_seco.wav'));
     for k = 1:numel(d)
         nome = d(k).name(1:end-9);
+        % Gravação com nome terminado em _poli é polifônica (acordes): fica
+        % fora das métricas de afinação por YIN e do histograma
+        tipoGrav = 'mono';
+        if numel(nome) > 5 && strcmp(nome(end-4:end), '_poli'), tipoGrav = 'poli'; end
         r = dir(fullfile(pastaGrav, [nome '_*st_rt.wav']));
         for q = 1:numel(r)
             t = regexp(r(q).name, '_([+-]?\d+)st_rt\.wav$', 'tokens', 'once');
             if isempty(t), continue; end
             lista(end+1) = struct('seco', nome, 'arqSeco', fullfile(pastaGrav, d(k).name), ...
-                                  's', str2double(t{1}), 'ref', '', 'tipo', '-', ...
+                                  's', str2double(t{1}), 'ref', '', 'tipo', tipoGrav, ...
                                   'rt', fullfile(pastaGrav, r(q).name)); %#ok<SAGROW>
         end
     end
@@ -267,7 +271,7 @@ for c = 1:numel(lista)
                 lista(c).seco, lista(c).tipo, s, saidas(q).nome, m.erroMedCents, m.erroAbsP95, ...
                 m.dentro5, m.dentro10, m.gpe, m.erroTranspCents, m.simEspectral, m.coloracaoDb, tim, ...
                 m.dTonalRuidoDb, m.dFlutuacaoDb, m.dAtaqueMs, m.ganhoDb, m.atrasoMs, vq);
-        if strcmp(lista(c).tipo, 'mono') || strcmp(lista(c).tipo, '-')
+        if strcmp(lista(c).tipo, 'mono')
             hist(end+1) = struct('rotulo', sprintf('%s %+d', lista(c).seco, s), ...
                                  'alg', saidas(q).nome, 'err', m.errosCents); %#ok<SAGROW>
         end
